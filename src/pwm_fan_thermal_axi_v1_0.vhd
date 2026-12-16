@@ -49,7 +49,13 @@ use ieee.numeric_std.all;
 
 entity pwm_fan_thermal_axi_v1_0 is
     generic (
-        POLL_PERIOD_CYCLES : natural := 4096
+        POLL_PERIOD_CYCLES : natural := 4096;
+
+        -- Impulsion de demarrage : ventilateur a 100 % pendant KICKSTART_MS
+        -- apres le reset, avant de passer a la consigne (0 = desactivee).
+        -- CLK_FREQ_HZ ne sert qu'a convertir cette duree en cycles.
+        CLK_FREQ_HZ        : positive := 100_000_000;
+        KICKSTART_MS       : natural  := 500
     );
     port (
         s_axi_aclk    : in  std_logic;
@@ -116,6 +122,11 @@ architecture rtl of pwm_fan_thermal_axi_v1_0 is
 
     -- Duty effectivement applique au PWM
     signal duty_active : unsigned(31 downto 0);
+
+    -- Impulsion de demarrage (meme principe que pwm_fan_open_loop)
+    constant KICKSTART_CYCLES : natural := (CLK_FREQ_HZ / 1000) * KICKSTART_MS;
+    signal kickstart_count  : unsigned(31 downto 0) := (others => '0');
+    signal kickstart_active : std_logic := '1';
 
     -- Compteur PWM
     signal counter : unsigned(31 downto 0) := (others => '0');
@@ -391,7 +402,36 @@ begin
         end case;
     end process;
 
-    s_axi_rdata <= rdata_i;
+    -- Donnee memorisee au cycle ou la lecture est acceptee (RVALID monte au
+    -- meme front) : elle reste stable jusqu'a RREADY, et la lecture de STATUS
+    -- renvoie bien le sticky d'avant sa remise a zero.
+    process (s_axi_aclk)
+    begin
+        if rising_edge(s_axi_aclk) then
+            if slv_reg_rden = '1' then
+                s_axi_rdata <= rdata_i;
+            end if;
+        end if;
+    end process;
+
+    ---------------------------------------------------------------------
+    -- Impulsion de demarrage : une seule fois apres chaque reset.
+    ---------------------------------------------------------------------
+    process (s_axi_aclk)
+    begin
+        if rising_edge(s_axi_aclk) then
+            if s_axi_aresetn = '0' then
+                kickstart_count  <= (others => '0');
+                kickstart_active <= '1';
+            elsif kickstart_active = '1' then
+                if KICKSTART_CYCLES = 0 or kickstart_count >= KICKSTART_CYCLES - 1 then
+                    kickstart_active <= '0';
+                else
+                    kickstart_count <= kickstart_count + 1;
+                end if;
+            end if;
+        end if;
+    end process;
 
     ---------------------------------------------------------------------
     -- Generation PWM -- SORTIE ACTIVE BASSE (fan_en_b)
@@ -422,7 +462,7 @@ begin
                         counter <= counter + 1;
                     end if;
 
-                    if counter < duty_active then
+                    if kickstart_active = '1' or counter < duty_active then
                         fan_en_b <= '0';  -- phase active (ventilateur ON)
                     else
                         fan_en_b <= '1';  -- phase inactive (ventilateur OFF)

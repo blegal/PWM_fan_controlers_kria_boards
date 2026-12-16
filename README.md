@@ -29,6 +29,7 @@ d'acquisition et de commande ; `open_loop` est totalement independant :
 src/
   sysmon_temp_acq.vhd            -- instancie SYSMONE4, lit la temperature via DRP
   fan_thermal_ctrl.vhd           -- loi de commande duty <-> temperature
+  seq_muldiv.vhd                 -- a*b/d sequentiel, utilise par les deux blocs ci-dessus
   pwm_fan_thermal_axi_v1_0.vhd   -- top-level AXI4-Lite
   pwm_fan_thermal_standalone.vhd -- top-level autonome asservi (horloge seule)
   pwm_fan_open_loop.vhd          -- top-level autonome boucle ouverte (horloge seule)
@@ -45,9 +46,10 @@ src/
    standard mais doit etre confirme via *Vivado -> Language Templates ->
    Xilinx Primitive Instantiation -> SYSMONE4* pour votre version d'outil.
 3. **Frequence de `DCLK`** (le port horloge de `sysmon_temp_acq`, alimente
-   par la meme horloge que le reste du design) : le DRP du SYSMON a une
-   frequence max a respecter (cf. UG580). Deriver une horloge plus lente si
-   necessaire.
+   par la meme horloge que le reste du design) : 250 MHz au plus sur K26.
+   `ADCCLK_DIV` (50 par defaut) maintient l'horloge de l'ADC entre 1 et
+   5.2 MHz pour un `DCLK` de 50 a 250 MHz ; a reduire en dessous. Les IP
+   tiennent le timing a 100 et 200 MHz.
 4. **Part number KV260** : la carte embarque un `XCK26-SFVC784-2LV-C` (SOM
    Kria K26), pas un XCZU5EV generique. Les scripts de packaging utilisent
    cette partie par defaut ; adaptez si votre projet utilise un board file

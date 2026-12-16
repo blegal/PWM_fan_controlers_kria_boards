@@ -68,6 +68,7 @@ if {[file exists $build_dir]} {
 create_project pkg_pwm_fan_thermal_axi $build_dir -part $part -force
 
 add_files -norecurse [list \
+    "$src_dir/seq_muldiv.vhd" \
     "$src_dir/sysmon_temp_acq.vhd" \
     "$src_dir/fan_thermal_ctrl.vhd" \
     "$src_dir/pwm_fan_thermal_axi_v1_0.vhd" \

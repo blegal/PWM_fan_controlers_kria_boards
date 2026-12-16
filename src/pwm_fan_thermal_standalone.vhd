@@ -46,12 +46,23 @@ entity pwm_fan_thermal_standalone is
         TEMP_OFFSET_CENTIDEG : integer := 28023;
 
         -- Nombre de cycles du reset interne a la mise sous tension
-        POR_CYCLES         : natural := 16
+        POR_CYCLES         : natural := 16;
+
+        -- Impulsion de demarrage : ventilateur a 100 % pendant KICKSTART_MS
+        -- apres le reset, avant de passer a la consigne (0 = desactivee).
+        -- CLK_FREQ_HZ ne sert qu'a convertir cette duree en cycles.
+        CLK_FREQ_HZ        : positive := 100_000_000;
+        KICKSTART_MS       : natural  := 500
     );
     port (
         clk : in std_logic;  -- SEUL port obligatoire a connecter (PS ou PL)
 
-        pwm_out : out std_logic;
+        -- Sortie fan gating, ACTIVE BASSE (convention "_b" = active-low,
+        -- cf. contrainte XDC "fan_en_b" du carrier KR260), comme les autres
+        -- IP ventilateur. '0' = ventilateur actif, '1' = coupe.
+        -- (Remplace l'ancien port pwm_out, actif haut : relie tel quel a la
+        -- broche, il ralentissait le ventilateur quand la puce chauffait.)
+        fan_en_b : out std_logic;
 
         -- Ports de supervision, optionnels (peuvent rester non connectes
         -- dans le Block Design ; utiles pour debug via ILA par exemple)
@@ -82,6 +93,11 @@ architecture rtl of pwm_fan_thermal_standalone is
     constant duty_min_c : unsigned(31 downto 0) := to_unsigned(DUTY_MIN, 32);
     constant duty_max_c : unsigned(31 downto 0) := to_unsigned(DUTY_MAX, 32);
     constant period_c   : unsigned(31 downto 0) := to_unsigned(PERIOD_CYCLES, 32);
+
+    -- Impulsion de demarrage (meme principe que pwm_fan_open_loop)
+    constant KICKSTART_CYCLES : natural := (CLK_FREQ_HZ / 1000) * KICKSTART_MS;
+    signal kickstart_count  : unsigned(31 downto 0) := (others => '0');
+    signal kickstart_active : std_logic := '1';
 
     -- Compteur PWM
     signal counter : unsigned(31 downto 0) := (others => '0');
@@ -140,14 +156,35 @@ begin
         );
 
     ---------------------------------------------------------------------
-    -- Generation PWM (toujours active, toujours asservie)
+    -- Impulsion de demarrage : une seule fois apres chaque reset.
     ---------------------------------------------------------------------
     process (clk)
     begin
         if rising_edge(clk) then
             if rst = '1' then
-                counter <= (others => '0');
-                pwm_out <= '0';
+                kickstart_count  <= (others => '0');
+                kickstart_active <= '1';
+            elsif kickstart_active = '1' then
+                if KICKSTART_CYCLES = 0 or kickstart_count >= KICKSTART_CYCLES - 1 then
+                    kickstart_active <= '0';
+                else
+                    kickstart_count <= kickstart_count + 1;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    ---------------------------------------------------------------------
+    -- Generation PWM (toujours active, toujours asservie) -- SORTIE ACTIVE
+    -- BASSE. Ventilateur actif pendant le reset (fail-safe, comme
+    -- pwm_fan_thermal_axi_v1_0).
+    ---------------------------------------------------------------------
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if rst = '1' then
+                counter  <= (others => '0');
+                fan_en_b <= '0';
             else
                 if counter >= period_c - 1 then
                     counter <= (others => '0');
@@ -155,10 +192,10 @@ begin
                     counter <= counter + 1;
                 end if;
 
-                if counter < duty_auto then
-                    pwm_out <= '1';
+                if kickstart_active = '1' or counter < duty_auto then
+                    fan_en_b <= '0';  -- phase active (ventilateur ON)
                 else
-                    pwm_out <= '0';
+                    fan_en_b <= '1';  -- phase inactive (ventilateur OFF)
                 end if;
             end if;
         end if;
